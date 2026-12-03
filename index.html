@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VoiceCall</title>
+
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: #101827;
+      color: white;
+      font-family: Arial, sans-serif;
+    }
+
+    .app {
+      max-width: 420px;
+      margin: 20px auto;
+      padding: 20px;
+    }
+
+    header {
+      text-align: center;
+      margin-bottom: 30px;
+    }
+
+    h1 {
+      color: #60a5fa;
+      font-size: 36px;
+    }
+
+    section {
+      background: #1e293b;
+      padding: 20px;
+      border-radius: 15px;
+      margin-bottom: 20px;
+    }
+
+    .call {
+      text-align: center;
+      background: #172554;
+    }
+
+    .call h2 {
+      font-size: 24px;
+      margin-bottom: 25px;
+    }
+
+    input {
+      width: 100%;
+      padding: 14px;
+      margin: 10px 0;
+      border: 1px solid #475569;
+      border-radius: 8px;
+      background: #0f172a;
+      color: white;
+    }
+
+    #my-id,
+    #friend-id {
+      font-size: 14px;
+      padding: 6px;
+      width: 150px;
+    }
+
+    button {
+      padding: 12px 16px;
+      border: none;
+      border-radius: 8px;
+      background: #2563eb;
+      color: white;
+      font-size: 15px;
+      margin: 5px;
+    }
+
+    button:active {
+      background: #1d4ed8;
+    }
+
+    #call,
+    #mute,
+    #end {
+      display: block;
+      width: 100%;
+      margin: 12px 0;
+      padding: 16px;
+      border-radius: 50px;
+      font-size: 17px;
+    }
+
+    #call {
+      background: #16a34a;
+    }
+
+    #mute {
+      background: #475569;
+    }
+
+    #end {
+      background: #dc2626;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="app">
+    <header>
+      <h1>VoiceCall</h1>
+      <p>Talk to your friends, anywhere.</p>
+    </header>
+
+    <section class="profile">
+      <label for="username">Your username</label>
+      <input id="username" placeholder="Enter a username">
+      <button id="save">Save username</button>
+    </section>
+
+    <section class="friends">
+      <h2>Find a friend</h2>
+      <input id="friend" placeholder="Friend's username">
+      <button id="add">Add friend</button>
+      <div id="list"></div>
+    </section>
+
+    <section class="call">
+      <div>
+        <p>Your call code</p>
+        <input id="my-id" readonly placeholder="Your code will appear here">
+        <button id="create-id">Create call code</button>
+      </div>
+
+      <div>
+        <p>Call a friend</p>
+        <input id="friend-id" placeholder="Enter friend's call code">
+        <button id="call-friend">Call friend</button>
+      </div>
+
+      <audio id="remote-audio" autoplay></audio>
+      <h2 id="status">Ready to call</h2>
+      <button id="call">Start call</button>
+      <button id="mute">Mute microphone</button>
+      <button id="end">End call</button>
+    </section>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
+
+  <script>
+    const $ = id => document.getElementById(id);
+
+    let peer, call, stream;
+    let friends = JSON.parse(localStorage.friends || "[]");
+
+    const username = $("username");
+    const friend = $("friend");
+    const list = $("list");
+    const status = $("status");
+
+    function update() {
+      list.innerHTML = friends.map(f => `<p>${f}</p>`).join("");
+      localStorage.friends = JSON.stringify(friends);
+    }
+
+    $("save").onclick = () => {
+      if (username.value.trim()) {
+        localStorage.username = username.value.trim();
+        status.textContent = "Username saved!";
+      }
+    };
+
+    $("friend").onkeydown = e => {
+      if (e.key === "Enter") $("add").click();
+    };
+
+    $("add").onclick = () => {
+      if (friend.value.trim()) {
+        friends.push(friend.value.trim());
+        update();
+        friend.value = "";
+      }
+    };
+
+    $("call").onclick = async () => {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        peer = new Peer(localStorage.username);
+
+        peer.on("open", () => {
+          status.textContent = "Ready to call";
+        });
+
+        peer.on("error", error => {
+          status.textContent = "Error: " + error.type;
+        });
+      } catch {
+        status.textContent = "Could not access your microphone";
+      }
+    };
+
+    $("mute").onclick = () => {
+      stream?.getAudioTracks().forEach(t => t.enabled = !t.enabled);
+    };
+
+    $("end").onclick = () => {
+      call?.close();
+      stream?.getTracks().forEach(t => t.stop());
+      peer?.destroy();
+      status.textContent = "Call ended";
+    };
+
+    update();
+
+    $("create-id").onclick = () => {
+      if (peer) peer.destroy();
+
+      peer = new Peer();
+      status.textContent = "Creating call code...";
+
+      peer.on("open", id => {
+        $("my-id").value = id;
+        status.textContent = "Your call code is ready!";
+      });
+
+      peer.on("error", error => {
+        status.textContent = "Error: " + error.type;
+      });
+
+      peer.on("call", async incomingCall => {
+        if (!confirm("Someone is calling you. Answer?")) {
+          incomingCall.close();
+          return;
+        }
+
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          incomingCall.answer(stream);
+          setupCall(incomingCall);
+        } catch {
+          status.textContent = "Microphone permission denied";
+        }
+      });
+    };
+
+    function setupCall(activeCall) {
+      call = activeCall;
+
+      call.on("stream", remoteStream => {
+        const audio = $("remote-audio");
+        audio.srcObject = remoteStream;
+        audio.play();
+        status.textContent = "Connected!";
+      });
+
+      call.on("close", () => {
+        status.textContent = "Call ended";
+      });
+    }
+
+    $("call-friend").onclick = async () => {
+      const id = $("friend-id").value.trim();
+
+      if (!id) {
+        status.textContent = "Enter your friend's call code!";
+        return;
+      }
+
+      if (!peer || !peer.open) {
+        status.textContent = "Create your call code first!";
+        return;
+      }
+
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const outgoingCall = peer.call(id, stream);
+        setupCall(outgoingCall);
+        status.textContent = "Calling your friend...";
+      } catch {
+        status.textContent = "Microphone permission denied";
+      }
+    };
+  </script>
+</body>
+</html>
